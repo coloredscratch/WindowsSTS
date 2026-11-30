@@ -5,7 +5,7 @@ trap {
     if ($Tray) {
         $failure = $_.Exception.Message
         Add-Type -AssemblyName System.Windows.Forms
-        [void][Windows.Forms.MessageBox]::Show($failure, 'Screen Lens startup',
+        [void][Windows.Forms.MessageBox]::Show($failure, 'WindowsSTS startup',
             [Windows.Forms.MessageBoxButtons]::OK, [Windows.Forms.MessageBoxIcon]::Warning)
         exit 1
     }

@@ -1,2 +1,2 @@
 @echo off
-start "" "%SystemRoot%\System32\wscript.exe" "%~dp0Start-ScreenLens.vbs"
+start "" "%SystemRoot%\System32\wscript.exe" "%~dp0Start-WindowsSTS.vbs"

@@ -14,6 +14,7 @@ namespace ScreenLens
 {
     public static class Program
     {
+        internal const string DisplayName = "WindowsSTS";
         internal const string AppUserModelId = "ScreenLens.Desktop";
 
         public static void Run(string scriptPath)
@@ -90,12 +91,12 @@ namespace ScreenLens
             startup.Click += (sender, args) => ToggleStartup();
             menu.Items.Add(startup);
             menu.Items.Add(new TrayMenuItem("Exit", (sender, args) => ExitThread()));
-            tray = new NotifyIcon { Icon = LensIcon.Value, Text = "Screen Lens", ContextMenuStrip = menu, Visible = true };
+            tray = new NotifyIcon { Icon = LensIcon.Value, Text = Program.DisplayName, ContextMenuStrip = menu, Visible = true };
             tray.DoubleClick += (sender, args) => Select();
             keyboardCallback = OnKeyboard;
             hook = Native.SetWindowsHookEx(13, keyboardCallback, Native.GetModuleHandle(null), 0);
             if (hook == IntPtr.Zero)
-                tray.ShowBalloonTip(4000, "Screen Lens", "Win + Space is unavailable. Use the tray menu to select an area.", ToolTipIcon.Warning);
+                tray.ShowBalloonTip(4000, Program.DisplayName, "Win + Space is unavailable. Use the tray menu to select an area.", ToolTipIcon.Warning);
             dispatcher.BeginInvoke(new Action(LensWindow.WarmBrowser));
         }
 
@@ -117,7 +118,7 @@ namespace ScreenLens
                 if (enabled)
                 {
                     string host = Path.Combine(Environment.SystemDirectory, "wscript.exe");
-                    string launcher = Path.Combine(Path.GetDirectoryName(scriptPath), "Start-ScreenLens.vbs");
+                    string launcher = Path.Combine(Path.GetDirectoryName(scriptPath), "Start-WindowsSTS.vbs");
                     string command = "\"" + host + "\" \"" + launcher + "\"";
                     run.SetValue(StartupName, command, RegistryValueKind.String);
                 }
@@ -135,7 +136,7 @@ namespace ScreenLens
             }
             catch (Exception error)
             {
-                MessageBox.Show(error.Message, "Screen Lens startup", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                MessageBox.Show(error.Message, Program.DisplayName + " startup", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
         }
 
@@ -255,7 +256,7 @@ namespace ScreenLens
             catch (Exception error)
             {
                 ClearSelection();
-                MessageBox.Show(error.Message, "Screen Lens", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                MessageBox.Show(error.Message, Program.DisplayName, MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
         }
 
@@ -294,7 +295,7 @@ namespace ScreenLens
             catch (Exception error)
             {
                 if (selector == overlay && version == searchVersion)
-                    MessageBox.Show(overlay, error.Message, "Screen Lens", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    MessageBox.Show(overlay, error.Message, Program.DisplayName, MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
         }
 

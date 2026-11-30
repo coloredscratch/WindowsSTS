@@ -46,7 +46,7 @@ namespace ScreenLens
         internal LensWindow(byte[] image, Rectangle selection)
         {
             this.image = image;
-            Text = "Screen Lens";
+            Text = Program.DisplayName;
             Icon = LensIcon.Value;
             FormBorderStyle = FormBorderStyle.None;
             var workArea = Screen.FromRectangle(selection).WorkingArea;
@@ -530,7 +530,7 @@ namespace ScreenLens
             if (!IsDisposed)
                 await RevealBrowser();
             if (!IsDisposed)
-                MessageBox.Show(this, failure, "Screen Lens", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                MessageBox.Show(this, failure, Program.DisplayName, MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
 
         private void NavigateToImages(bool cover)
@@ -920,7 +920,7 @@ namespace ScreenLens
         internal StartupPrompt(Action enableStartup, StartupBackdrop backdrop)
         {
             this.backdrop = backdrop;
-            Text = "Screen Lens startup";
+            Text = Program.DisplayName + " startup";
             Icon = LensIcon.Value;
             FormBorderStyle = FormBorderStyle.None;
             ShowInTaskbar = false;
@@ -970,7 +970,7 @@ namespace ScreenLens
             if (!choice.Checked)
             {
                 title.Text = "That's alright";
-                description.Text = "You can change this later from the Screen Lens icon in the Windows system tray.";
+                description.Text = "You can change this later from the " + Program.DisplayName + " icon in the Windows system tray.";
                 choice.Hide();
                 confirm.Text = "Done";
                 acknowledged = true;

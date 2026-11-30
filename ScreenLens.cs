@@ -355,7 +355,6 @@ namespace ScreenLens
         private void AttachResults()
         {
             results.Owner = selector;
-            results.TopMost = true;
             results.SetSelectionActive(true);
         }
 
@@ -364,7 +363,6 @@ namespace ScreenLens
             if (results == null || results.IsDisposed)
                 return;
             results.Owner = null;
-            results.TopMost = false;
             results.SetSelectionActive(false);
         }
 

@@ -21,6 +21,7 @@ namespace ScreenLens
         private const int ContentInset = 12;
         private const int ScreenMargin = 12;
         private const int ToolbarHeight = LensButton.ControlSize + ContentInset;
+        private const int ToolbarButtonGap = 7;
         private const int CollapsedHeight = ToolbarHeight + 2 * ContentInset + 8;
         private static readonly Size MinimumPopupSize = new Size(300, 280);
         internal const int ContentRadius = 16;
@@ -42,6 +43,7 @@ namespace ScreenLens
         private bool closing;
         private bool allowClose;
         internal event EventHandler LoadingStarted;
+        internal bool IsPinned { get; private set; }
 
         internal LensWindow(byte[] image, Rectangle selection)
         {
@@ -67,15 +69,27 @@ namespace ScreenLens
             handle.Paint += PaintHandle;
             handle.MouseDown += DragWindow;
             toolbar.Controls.Add(handle);
-            var close = new LensButton("Close", false) { Left = toolbar.Width - LensButton.ControlSize };
-            var retry = new LensButton("Retry Lens", true) { Left = toolbar.Width - 2 * LensButton.ControlSize - 7 };
+            var close = new LensButton("Close", LensButton.Glyph.Close) { Left = toolbar.Width - LensButton.ControlSize };
+            var retry = new LensButton("Retry Lens", LensButton.Glyph.Refresh) { Left = close.Left - LensButton.ControlSize - ToolbarButtonGap };
+            var pin = new LensButton("Pin window", LensButton.Glyph.Pin) { Left = retry.Left - LensButton.ControlSize - ToolbarButtonGap };
             close.Click += (sender, args) => Close();
             retry.Click += (sender, args) => NavigateToImages(true);
             toolbar.Controls.Add(close);
             toolbar.Controls.Add(retry);
+            toolbar.Controls.Add(pin);
             var tips = new ToolTip();
             tips.SetToolTip(close, "Close");
             tips.SetToolTip(retry, "Retry Lens");
+            tips.SetToolTip(pin, "Pin window");
+            pin.Click += (sender, args) =>
+            {
+                IsPinned = !IsPinned;
+                TopMost = captureExcluded || IsPinned;
+                pin.Highlighted = IsPinned;
+                pin.AccessibleName = IsPinned ? "Unpin window" : "Pin window";
+                tips.SetToolTip(pin, pin.AccessibleName);
+                pin.Invalidate();
+            };
             Disposed += (sender, args) => { tips.Dispose(); ghost.Dispose(); frameEdge.Dispose(); };
             Controls.Add(browser);
             Controls.Add(toolbar);
@@ -239,6 +253,7 @@ namespace ScreenLens
         internal void SetSelectionActive(bool active)
         {
             captureExcluded = active;
+            TopMost = active || IsPinned;
             if (IsHandleCreated)
                 Native.SetWindowDisplayAffinity(Handle, active ? 0x11u : 0u);
             ghost.SetCaptureExcluded(active);
@@ -834,12 +849,15 @@ namespace ScreenLens
     internal sealed class LensButton : Button
     {
         internal const int ControlSize = 36;
-        private readonly bool refresh;
-        private bool hovered;
+        internal enum Glyph { Close, Refresh, Pin }
 
-        internal LensButton(string name, bool refresh)
+        private readonly Glyph glyph;
+        private bool hovered;
+        internal bool Highlighted { get; set; }
+
+        internal LensButton(string name, Glyph glyph)
         {
-            this.refresh = refresh;
+            this.glyph = glyph;
             AccessibleName = name;
             Size = new Size(ControlSize, ControlSize);
             Anchor = AnchorStyles.Top | AnchorStyles.Right;
@@ -866,10 +884,26 @@ namespace ScreenLens
             var graphics = e.Graphics;
             graphics.Clear(Parent.BackColor);
             graphics.SmoothingMode = SmoothingMode.AntiAlias;
-            int shade = hovered || Focused ? 73 : 50;
+            int shade = Highlighted ? 100 : (hovered || Focused ? 73 : 50);
             using (var fill = new SolidBrush(Color.FromArgb(shade, shade, shade)))
                 graphics.FillEllipse(fill, 0, 0, Width - 1, Height - 1);
-            if (refresh)
+            if (glyph == Glyph.Pin)
+            {
+                using (var head = new GraphicsPath())
+                using (var pen = new Pen(Color.WhiteSmoke, 1.6f) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
+                {
+                    head.AddPolygon(new[]
+                    {
+                        new PointF(14, 11), new PointF(22, 11), new PointF(21, 16), new PointF(24, 20),
+                        new PointF(12, 20), new PointF(15, 16)
+                    });
+                    if (Highlighted)
+                        graphics.FillPath(Brushes.WhiteSmoke, head);
+                    graphics.DrawPath(pen, head);
+                    graphics.DrawLine(pen, 18, 20, 18, 26);
+                }
+            }
+            else if (glyph == Glyph.Refresh)
             {
                 using (var pen = new Pen(Color.WhiteSmoke, 1.8f) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
                 {
@@ -949,7 +983,7 @@ namespace ScreenLens
                 Text = "Start with Windows", Checked = true, TabIndex = 0 };
             confirm = new StartupConfirmButton { Text = "Confirm", Bounds = new Rectangle(286, 158, 110, 37),
                 Font = bodyFont, TabIndex = 1, ForeColor = BackColor, Cursor = Cursors.Hand };
-            var close = new LensButton("Close", false) { Location = new Point(372, 12), TabIndex = 2 };
+            var close = new LensButton("Close", LensButton.Glyph.Close) { Location = new Point(372, 12), TabIndex = 2 };
             close.Click += (sender, args) => Close();
             confirm.Click += (sender, args) => Confirm(enableStartup);
             Controls.AddRange(new Control[] { title, description, choice, confirm, close });

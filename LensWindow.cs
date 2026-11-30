@@ -2,6 +2,7 @@ using System;
 using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Drawing.Text;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Threading.Tasks;
@@ -263,7 +264,7 @@ namespace ScreenLens
 
         private async Task AnimateEntrance()
         {
-            await Animate(275, progress =>
+            await AnimationTicker.Run(this, 275, progress =>
             {
                 Opacity = Math.Min(1, progress * 4);
                 RevealTo(CollapsedHeight, ClientSize.Height, progress);
@@ -310,7 +311,7 @@ namespace ScreenLens
             int fullHeight = ClientSize.Height;
             const int collapseTime = 220;
             const int fadeTime = 100;
-            await Animate(collapseTime + fadeTime, progress =>
+            await AnimationTicker.Run(this, collapseTime + fadeTime, progress =>
             {
                 double elapsed = progress * (collapseTime + fadeTime);
                 RevealTo(fullHeight, CollapsedHeight, Math.Min(1, elapsed / collapseTime));
@@ -341,36 +342,6 @@ namespace ScreenLens
             }
             else
                 Invalidate(Rectangle.FromLTRB(0, repaintTop, ClientSize.Width, Math.Max(previous, next)));
-        }
-
-        private async Task Animate(int duration, Action<double> draw)
-        {
-            if (IsDisposed)
-                return;
-            var completion = new TaskCompletionSource<bool>();
-            var elapsed = Stopwatch.StartNew();
-            EventHandler disposed = (sender, args) => completion.TrySetResult(false);
-            using (var frames = new AnimationTicker(this, () =>
-            {
-                try
-                {
-                    double progress = Math.Min(1, elapsed.Elapsed.TotalMilliseconds / duration);
-                    draw(progress);
-                    if (progress >= 1)
-                        completion.TrySetResult(true);
-                }
-                catch (Exception error) { completion.TrySetException(error); }
-            }))
-            {
-                Disposed += disposed;
-                try
-                {
-                    draw(0);
-                    frames.Start();
-                    await completion.Task;
-                }
-                finally { Disposed -= disposed; }
-            }
         }
 
         private void PositionGhost()
@@ -413,7 +384,7 @@ namespace ScreenLens
                 await entrance;
             if (IsDisposed || version != loadingVersion)
                 return;
-            await Animate(150, progress =>
+            await AnimationTicker.Run(this, 150, progress =>
             {
                 if (version == loadingVersion)
                     ghost.Opacity = 1 - progress;
@@ -917,6 +888,237 @@ namespace ScreenLens
         }
     }
 
+    internal sealed class StartupBackdrop : Form
+    {
+        internal const double DimOpacity = .28;
+
+        internal StartupBackdrop()
+        {
+            FormBorderStyle = FormBorderStyle.None;
+            StartPosition = FormStartPosition.Manual;
+            ShowInTaskbar = false;
+            TopMost = true;
+            Bounds = SystemInformation.VirtualScreen;
+            BackColor = Color.Black;
+            Opacity = 0;
+        }
+
+        protected override bool ShowWithoutActivation { get { return true; } }
+    }
+
+    internal sealed class StartupPrompt : Form
+    {
+        private readonly Label title;
+        private readonly Label description;
+        private readonly StartupOption choice;
+        private readonly Button confirm;
+        private readonly StartupBackdrop backdrop;
+        private bool acknowledged;
+        private bool dismissing;
+        private bool canClose;
+
+        internal StartupPrompt(Action enableStartup, StartupBackdrop backdrop)
+        {
+            this.backdrop = backdrop;
+            Text = "Screen Lens startup";
+            Icon = LensIcon.Value;
+            FormBorderStyle = FormBorderStyle.None;
+            ShowInTaskbar = false;
+            TopMost = true;
+            DoubleBuffered = true;
+            BackColor = Color.FromArgb(30, 30, 30);
+            Opacity = 0;
+            ForeColor = Color.WhiteSmoke;
+            ClientSize = new Size(420, 218);
+            StartPosition = FormStartPosition.Manual;
+            var area = Screen.FromPoint(Cursor.Position).WorkingArea;
+            Location = new Point(area.Left + (area.Width - Width) / 2, area.Top + (area.Height - Height) / 2);
+            var bodyFont = new Font("Segoe UI", 10, FontStyle.Regular);
+            var titleFont = new Font("Segoe UI Semibold", 14, FontStyle.Regular);
+            Disposed += (sender, args) => { bodyFont.Dispose(); titleFont.Dispose(); };
+
+            title = new PromptLabel { Text = "Start with Windows?", Bounds = new Rectangle(24, 22, 320, 31), Font = titleFont };
+            description = new PromptLabel
+            {
+                Text = "It's recommended to enable this so you don't have to start it manually on reboot.",
+                Bounds = new Rectangle(24, 62, 365, 54),
+                Font = bodyFont,
+                ForeColor = Color.FromArgb(205, 205, 205)
+            };
+            choice = new StartupOption { Bounds = new Rectangle(24, 120, 240, 34), Font = bodyFont,
+                Text = "Start with Windows", Checked = true, TabIndex = 0 };
+            confirm = new StartupConfirmButton { Text = "Confirm", Bounds = new Rectangle(286, 158, 110, 37),
+                Font = bodyFont, TabIndex = 1, ForeColor = BackColor, Cursor = Cursors.Hand };
+            var close = new LensButton("Close", false) { Location = new Point(372, 12), TabIndex = 2 };
+            close.Click += (sender, args) => Close();
+            confirm.Click += (sender, args) => Confirm(enableStartup);
+            Controls.AddRange(new Control[] { title, description, choice, confirm, close });
+            ActiveControl = choice;
+            using (var shape = RoundedShape.Path(ClientRectangle, LensWindow.FrameRadius))
+                Region = new Region(shape);
+        }
+
+        private void Confirm(Action enableStartup)
+        {
+            if (dismissing)
+                return;
+            if (acknowledged)
+            {
+                Close();
+                return;
+            }
+            if (!choice.Checked)
+            {
+                title.Text = "That's alright";
+                description.Text = "You can change this later from the Screen Lens icon in the Windows system tray.";
+                choice.Hide();
+                confirm.Text = "Done";
+                acknowledged = true;
+                return;
+            }
+            try
+            {
+                enableStartup();
+                Close();
+            }
+            catch (Exception)
+            {
+                description.Text = "Windows couldn’t save the startup setting. You can try again or close this window.";
+            }
+        }
+
+        protected override async void OnShown(EventArgs args)
+        {
+            base.OnShown(args);
+            int targetTop = Top;
+            await AnimationTicker.Run(this, 190, progress =>
+            {
+                if (dismissing)
+                    return;
+                double eased = 1 - Math.Pow(1 - progress, 3);
+                Top = targetTop - (int)Math.Round((1 - eased) * 12);
+                Opacity = eased;
+                backdrop.Opacity = StartupBackdrop.DimOpacity * eased;
+            });
+        }
+
+        protected override void OnFormClosing(FormClosingEventArgs args)
+        {
+            if (args.CloseReason == CloseReason.UserClosing && Visible && !canClose)
+            {
+                args.Cancel = true;
+                if (!dismissing)
+                {
+                    dismissing = true;
+                    BeginInvoke(new Action(Dismiss));
+                }
+            }
+            base.OnFormClosing(args);
+        }
+
+        private async void Dismiss()
+        {
+            int fromTop = Top;
+            double fromOpacity = Opacity;
+            double fromDim = backdrop.Opacity;
+            await AnimationTicker.Run(this, 140, progress =>
+            {
+                double eased = progress * progress * (3 - 2 * progress);
+                Top = fromTop - (int)Math.Round(eased * 10);
+                Opacity = fromOpacity * (1 - eased);
+                backdrop.Opacity = fromDim * (1 - eased);
+            });
+            if (!IsDisposed)
+            {
+                canClose = true;
+                Close();
+            }
+        }
+
+        protected override void OnPaintBackground(PaintEventArgs args)
+        {
+            using (var border = new SolidBrush(LensWindow.FrameColor))
+                args.Graphics.FillRectangle(border, args.ClipRectangle);
+            args.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            using (var inside = RoundedShape.Path(RectangleF.Inflate(ClientRectangle, -1.5f, -1.5f),
+                LensWindow.FrameRadius - 1.5f))
+            using (var fill = new SolidBrush(BackColor))
+                args.Graphics.FillPath(fill, inside);
+        }
+
+        protected override bool ProcessCmdKey(ref Message message, Keys keyData)
+        {
+            if (keyData != Keys.Escape)
+                return base.ProcessCmdKey(ref message, keyData);
+            Close();
+            return true;
+        }
+
+        private static void PaintPromptText(Graphics graphics, string value, Font font, Color color,
+            Rectangle bounds, StringAlignment horizontal, StringAlignment vertical)
+        {
+            graphics.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+            using (var brush = new SolidBrush(color))
+            using (var format = new StringFormat { Alignment = horizontal, LineAlignment = vertical })
+                graphics.DrawString(value, font, brush, bounds, format);
+        }
+
+        private sealed class PromptLabel : Label
+        {
+            protected override void OnPaint(PaintEventArgs args)
+            {
+                PaintPromptText(args.Graphics, Text, Font, ForeColor, ClientRectangle,
+                    StringAlignment.Near, StringAlignment.Near);
+            }
+        }
+
+        private sealed class StartupOption : CheckBox
+        {
+            protected override void OnPaint(PaintEventArgs args)
+            {
+                args.Graphics.Clear(Parent.BackColor);
+                args.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+                StartupMenuItem.DrawBox(args.Graphics, new Rectangle(0, (Height - 17) / 2, 17, 17), Checked);
+                var textArea = new Rectangle(26, 0, Width - 26, Height);
+                PaintPromptText(args.Graphics, Text, Font, ForeColor, textArea,
+                    StringAlignment.Near, StringAlignment.Center);
+                if (Focused && ShowFocusCues)
+                    ControlPaint.DrawFocusRectangle(args.Graphics, textArea);
+            }
+        }
+
+        private sealed class StartupConfirmButton : Button
+        {
+            internal StartupConfirmButton()
+            {
+                SetStyle(ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer, true);
+            }
+
+            protected override void OnMouseEnter(EventArgs args) { base.OnMouseEnter(args); Invalidate(); }
+            protected override void OnMouseLeave(EventArgs args) { base.OnMouseLeave(args); Invalidate(); }
+
+            protected override void OnPaint(PaintEventArgs args)
+            {
+                args.Graphics.Clear(Parent.BackColor);
+                args.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+                var bounds = RectangleF.Inflate(ClientRectangle, -.5f, -.5f);
+                var hovered = ClientRectangle.Contains(PointToClient(Cursor.Position));
+                using (var pill = RoundedShape.Path(bounds, bounds.Height / 2))
+                using (var fill = new SolidBrush(hovered ? Color.White : Color.WhiteSmoke))
+                {
+                    args.Graphics.FillPath(fill, pill);
+                    if (Focused && ShowFocusCues)
+                    {
+                        using (var stroke = new Pen(Color.FromArgb(135, 135, 135)))
+                            args.Graphics.DrawPath(stroke, pill);
+                    }
+                }
+                PaintPromptText(args.Graphics, Text, Font, ForeColor, ClientRectangle,
+                    StringAlignment.Center, StringAlignment.Center);
+            }
+        }
+    }
+
     internal class TrayMenuItem : ToolStripMenuItem
     {
         internal TrayMenuItem(string text, EventHandler click = null) : base(text, null, click) { }
@@ -934,6 +1136,27 @@ namespace ScreenLens
     internal sealed class StartupMenuItem : TrayMenuItem
     {
         internal StartupMenuItem() : base("Start with Windows") { }
+
+        internal static void DrawBox(Graphics graphics, Rectangle box, bool isChecked)
+        {
+            using (var shape = RoundedShape.Path(box, 5))
+            using (var fill = new SolidBrush(isChecked ? Color.WhiteSmoke : Color.FromArgb(39, 39, 39)))
+            using (var edge = new Pen(isChecked ? Color.WhiteSmoke : Color.FromArgb(120, 120, 120)))
+            {
+                graphics.FillPath(fill, shape);
+                graphics.DrawPath(edge, shape);
+            }
+            if (!isChecked)
+                return;
+            using (var check = new Pen(Color.FromArgb(36, 36, 36), 1.6f)
+                { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
+                graphics.DrawLines(check, new[]
+                {
+                    new PointF(box.X + 4.5f, box.Y + 8.5f),
+                    new PointF(box.X + 7.5f, box.Y + 11.5f),
+                    new PointF(box.X + 12.5f, box.Y + 5.5f)
+                });
+        }
     }
 
     internal sealed class LensTrayMenu : ContextMenuStrip
@@ -943,6 +1166,7 @@ namespace ScreenLens
         internal const int RowGap = 2;
         private const int MenuWidth = 220;
         private readonly Font menuFont = new Font("Segoe UI Variable Text", 10, FontStyle.Regular);
+        private bool clickedStartup;
 
         internal LensTrayMenu()
         {
@@ -976,6 +1200,20 @@ namespace ScreenLens
         {
             Size = new Size(MenuWidth, 2 * Inset + Items.Count * RowHeight + Math.Max(0, Items.Count - 1) * RowGap);
             PerformLayout();
+        }
+
+        protected override void OnItemClicked(ToolStripItemClickedEventArgs args)
+        {
+            clickedStartup = args.ClickedItem is StartupMenuItem;
+            base.OnItemClicked(args);
+        }
+
+        protected override void OnClosing(ToolStripDropDownClosingEventArgs args)
+        {
+            base.OnClosing(args);
+            if (args.CloseReason == ToolStripDropDownCloseReason.ItemClicked && clickedStartup)
+                args.Cancel = true;
+            clickedStartup = false;
         }
 
         protected override void OnSizeChanged(EventArgs args)
@@ -1031,24 +1269,7 @@ namespace ScreenLens
                 if (item != null)
                 {
                     var box = new Rectangle(item.Width - Inset - 29, (item.Height - 17) / 2, 17, 17);
-                    using (var shape = RoundedShape.Path(box, 5))
-                    using (var fill = new SolidBrush(item.Checked ? Color.WhiteSmoke : Color.FromArgb(39, 39, 39)))
-                    using (var edge = new Pen(item.Checked ? Color.WhiteSmoke : Color.FromArgb(120, 120, 120)))
-                    {
-                        args.Graphics.FillPath(fill, shape);
-                        args.Graphics.DrawPath(edge, shape);
-                    }
-                    if (item.Checked)
-                    {
-                        using (var check = new Pen(Color.FromArgb(36, 36, 36), 1.6f)
-                            { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
-                            args.Graphics.DrawLines(check, new[]
-                            {
-                                new PointF(box.X + 4.5f, box.Y + 8.5f),
-                                new PointF(box.X + 7.5f, box.Y + 11.5f),
-                                new PointF(box.X + 12.5f, box.Y + 5.5f)
-                            });
-                    }
+                    StartupMenuItem.DrawBox(args.Graphics, box, item.Checked);
                 }
             }
 

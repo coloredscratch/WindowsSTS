@@ -66,6 +66,8 @@ namespace ScreenLens
         private readonly Control dispatcher = new Control();
         private readonly NotifyIcon tray;
         private readonly ContextMenuStrip menu = new LensTrayMenu();
+        private readonly StartupMenuItem startup;
+        private readonly string scriptPath;
         private readonly Native.KeyboardCallback keyboardCallback;
         private readonly IntPtr hook;
         private bool swallowSpace;
@@ -73,17 +75,19 @@ namespace ScreenLens
         private LensWindow results;
         private SelectionOverlay selector;
         private int searchVersion;
+        private bool startupPromptOpen;
 
         private const string StartupKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
         private const string StartupName = "ScreenLens";
 
         public LensApplication(string scriptPath)
         {
+            this.scriptPath = scriptPath;
             // Create a window handle before the keyboard callback can dispatch work.
             var handle = dispatcher.Handle;
             menu.Items.Add(new TrayMenuItem("Select an area", (sender, args) => Select()));
-            var startup = new StartupMenuItem { Checked = StartsWithWindows() };
-            startup.Click += (sender, args) => ToggleStartup(startup, scriptPath);
+            startup = new StartupMenuItem { Checked = StartsWithWindows() };
+            startup.Click += (sender, args) => ToggleStartup();
             menu.Items.Add(startup);
             menu.Items.Add(new TrayMenuItem("Exit", (sender, args) => ExitThread()));
             tray = new NotifyIcon { Icon = LensIcon.Value, Text = "Screen Lens", ContextMenuStrip = menu, Visible = true };
@@ -106,23 +110,28 @@ namespace ScreenLens
             catch (UnauthorizedAccessException) { return false; }
         }
 
-        private static void ToggleStartup(ToolStripMenuItem item, string scriptPath)
+        private void SetStartup(bool enabled)
+        {
+            using (var run = Registry.CurrentUser.CreateSubKey(StartupKey))
+            {
+                if (enabled)
+                {
+                    string host = Path.Combine(Environment.SystemDirectory, "wscript.exe");
+                    string launcher = Path.Combine(Path.GetDirectoryName(scriptPath), "Start-ScreenLens.vbs");
+                    string command = "\"" + host + "\" \"" + launcher + "\"";
+                    run.SetValue(StartupName, command, RegistryValueKind.String);
+                }
+                else
+                    run.DeleteValue(StartupName, false);
+            }
+            startup.Checked = enabled;
+        }
+
+        private void ToggleStartup()
         {
             try
             {
-                using (var run = Registry.CurrentUser.CreateSubKey(StartupKey))
-                {
-                    if (item.Checked)
-                        run.DeleteValue(StartupName, false);
-                    else
-                    {
-                        string host = Path.Combine(Environment.SystemDirectory, "wscript.exe");
-                        string launcher = Path.Combine(Path.GetDirectoryName(scriptPath), "Start-ScreenLens.vbs");
-                        string command = "\"" + host + "\" \"" + launcher + "\"";
-                        run.SetValue(StartupName, command, RegistryValueKind.String);
-                    }
-                }
-                item.Checked = !item.Checked;
+                SetStartup(!startup.Checked);
             }
             catch (Exception error)
             {
@@ -174,7 +183,7 @@ namespace ScreenLens
                         {
                             swallowSpace = true;
                             Native.MaskWindowsKeyRelease();
-                            dispatcher.BeginInvoke(new Action(Select));
+                            dispatcher.BeginInvoke(new Action(SelectFromHotkey));
                         }
                         return new IntPtr(1);
                     }
@@ -183,8 +192,35 @@ namespace ScreenLens
             return Native.CallNextHookEx(hook, code, message, data);
         }
 
+        private void SelectFromHotkey()
+        {
+            if (startupPromptOpen)
+                return;
+            if (selector == null)
+            {
+                startup.Checked = StartsWithWindows();
+                if (!startup.Checked)
+                {
+                    startupPromptOpen = true;
+                    try
+                    {
+                        using (var backdrop = new StartupBackdrop())
+                        using (var prompt = new StartupPrompt(() => SetStartup(true), backdrop))
+                        {
+                            backdrop.Show();
+                            prompt.ShowDialog(backdrop);
+                        }
+                    }
+                    finally { startupPromptOpen = false; }
+                }
+            }
+            Select();
+        }
+
         private void Select()
         {
+            if (startupPromptOpen)
+                return;
             if (selector != null)
             {
                 ClearSelection();
@@ -821,6 +857,36 @@ namespace ScreenLens
         }
 
         internal bool Enabled { get { return enabled; } }
+
+        internal static async Task Run(Control owner, int duration, Action<double> draw)
+        {
+            if (owner.IsDisposed)
+                return;
+            var completion = new TaskCompletionSource<bool>();
+            var elapsed = Stopwatch.StartNew();
+            EventHandler disposed = (sender, args) => completion.TrySetResult(false);
+            using (var frames = new AnimationTicker(owner, () =>
+            {
+                try
+                {
+                    double progress = Math.Min(1, elapsed.Elapsed.TotalMilliseconds / duration);
+                    draw(progress);
+                    if (progress >= 1)
+                        completion.TrySetResult(true);
+                }
+                catch (Exception error) { completion.TrySetException(error); }
+            }))
+            {
+                owner.Disposed += disposed;
+                try
+                {
+                    draw(0);
+                    frames.Start();
+                    await completion.Task;
+                }
+                finally { owner.Disposed -= disposed; }
+            }
+        }
 
         internal void Start()
         {

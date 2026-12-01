@@ -585,7 +585,7 @@ namespace ScreenLens
         private Rectangle CancelHint()
         {
             var screen = Screen.FromPoint(Cursor.Position).Bounds;
-            return new Rectangle(screen.Left - Left + (screen.Width - 218) / 2, screen.Top - Top + 30, 218, 44);
+            return new Rectangle(screen.Left - Left + (screen.Width - 170) / 2, screen.Top - Top + 30, 170, 44);
         }
 
         private void PaintSelection(Graphics graphics)
@@ -609,7 +609,7 @@ namespace ScreenLens
                 using (var text = new StringFormat(StringFormat.GenericTypographic) { LineAlignment = StringAlignment.Center })
                 {
                     const string before = "Press";
-                    const string after = "to exit full screen";
+                    const string after = "to cancel";
                     const int gap = 8;
                     const int keyWidth = 38;
                     int beforeWidth = (int)Math.Ceiling(graphics.MeasureString(before, label, PointF.Empty, text).Width);
@@ -1076,9 +1076,24 @@ namespace ScreenLens
 
         private static Icon Draw()
         {
-            using (var bitmap = new Bitmap(32, 32, PixelFormat.Format32bppArgb))
+            using (var bitmap = RenderLogo(32))
+            {
+                IntPtr handle = bitmap.GetHicon();
+                try
+                {
+                    using (var icon = Icon.FromHandle(handle))
+                        return (Icon)icon.Clone();
+                }
+                finally { DestroyIcon(handle); }
+            }
+        }
+
+        internal static Bitmap RenderLogo(int size)
+        {
+            var bitmap = new Bitmap(size, size, PixelFormat.Format32bppArgb);
             using (var graphics = Graphics.FromImage(bitmap))
             {
+                graphics.ScaleTransform(size / 32f, size / 32f);
                 graphics.SmoothingMode = SmoothingMode.AntiAlias;
                 var blue = Color.FromArgb(45, 126, 255);
                 using (var handleGradient = new LinearGradientBrush(new PointF(20, 20), new PointF(29, 29),
@@ -1111,14 +1126,8 @@ namespace ScreenLens
                         }
                     }
                 }
-                IntPtr handle = bitmap.GetHicon();
-                try
-                {
-                    using (var icon = Icon.FromHandle(handle))
-                        return (Icon)icon.Clone();
-                }
-                finally { DestroyIcon(handle); }
             }
+            return bitmap;
         }
 
         [DllImport("user32.dll")] private static extern bool DestroyIcon(IntPtr handle);

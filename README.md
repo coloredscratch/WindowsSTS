@@ -22,9 +22,9 @@ The demo sends a screenshot of the sample equation to Google Lens, then scrolls 
 
 This recording shows WindowsSTS searching a selection from a Wikipedia article, refining the crop, and keeping the Lens results open beside the page.
 
-[![WindowsSTS selecting text from a Wikipedia page and opening live Google Lens results beside it](docs/media/windowssts-desktop-demo.gif)](docs/media/windowssts-desktop-demo.mp4)
+![WindowsSTS selecting text from a Wikipedia page and opening live Google Lens results beside it](docs/media/windowssts-desktop-demo.gif)
 
-[Watch the full 29-second recording (MP4)](docs/media/windowssts-desktop-demo.mp4)
+[Watch the full-resolution recording (MP4)](docs/media/windowssts-desktop-demo.mp4)
 
 ## Install
 

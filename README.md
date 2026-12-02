@@ -1,6 +1,6 @@
 # WindowsSTS
 
-**Circle to Search for Windows.** Press **Win + Space**, drag over what you want to search, and see Google Lens results beside your work.
+**Select to Search for Windows.** Press **Win + Space**, drag over what you want to search, and see Google Lens results beside your work.
 
 ![WindowsSTS demo showing a screen selection, a live Google Lens result, and the solution scrolling in the pinned popup](docs/media/windowssts-live-demo.gif)
 
